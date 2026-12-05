@@ -1,0 +1,207 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kasir E-Voucher - Bang Rik x Roda Kopi</title>
+  <script src="https://unpkg.com/html5-qrcode"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px 15px;
+      background: #071316;
+      color: white;
+      font-family: Arial, sans-serif;
+    }
+    .card {
+      max-width: 440px;
+      margin: 20px auto;
+      padding: 23px;
+      background: #102326;
+      border: 1px solid #315052;
+      border-radius: 17px;
+      text-align: center;
+    }
+    .brand {
+      color: #e34b43;
+      font-weight: bold;
+      letter-spacing: 2px;
+    }
+    input, button {
+      width: 100%;
+      padding: 14px;
+      margin-top: 12px;
+      border-radius: 9px;
+      font-size: 16px;
+    }
+    input {
+      border: 1px solid #587174;
+      background: #071719;
+      color: white;
+    }
+    button {
+      border: 0;
+      background: #d9413b;
+      color: white;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    button:disabled { opacity: .6; }
+    #reader {
+      margin-top: 18px;
+      overflow: hidden;
+      border-radius: 10px;
+    }
+    #message { margin-top: 18px; line-height: 1.5; }
+    .success { color: #69e6a1; }
+    .error { color: #ff8888; }
+    #result {
+      display: none;
+      margin-top: 18px;
+      padding: 16px;
+      background: #071719;
+      border-radius: 10px;
+    }
+    .amount {
+      color: #f4c76a;
+      font-size: 26px;
+      font-weight: bold;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="brand">BANG RIK × RODA KOPI</div>
+    <h2>Kasir E-Voucher</h2>
+    <p>Masukkan PIN kasir, lalu scan QR voucher pelanggan.</p>
+
+    <input id="cashierPin" type="password"
+      placeholder="Masukkan PIN Kasir">
+
+    <button id="startButton" onclick="startScanner()">
+      MULAI SCAN QR
+    </button>
+
+    <div id="reader"></div>
+    <div id="message"></div>
+
+    <div id="result">
+      <h3>Voucher Berhasil Ditukarkan!</h3>
+      <div class="amount" id="amount"></div>
+      <p id="voucherCode"></p>
+      <p id="redeemedAt"></p>
+    </div>
+  </div>
+
+  <script>
+    const WEB_APP_URL =
+      'https://script.google.com/macros/s/AKfycbzogBjVdyJaVPNVdrgDP-kFH9kzXF9WpA9ElLl0zlholoqY3SeVgZa1lfYhbuCJlc1idw/exec';
+
+    let scanner = null;
+    let processing = false;
+
+    function showMessage(text, type) {
+      const el = document.getElementById('message');
+      el.textContent = text;
+      el.className = type || '';
+    }
+
+    async function startScanner() {
+      const pin = document.getElementById('cashierPin').value.trim();
+
+      if (!pin) {
+        showMessage('Masukkan PIN kasir.', 'error');
+        return;
+      }
+
+      if (typeof Html5Qrcode === 'undefined') {
+        showMessage('Scanner gagal dimuat. Periksa internet.', 'error');
+        return;
+      }
+
+      document.getElementById('startButton').disabled = true;
+
+      try {
+        scanner = new Html5Qrcode('reader');
+
+        await scanner.start(
+          { facingMode: 'environment' },
+          { fps: 10, qrbox: { width: 230, height: 230 } },
+          onScanSuccess
+        );
+
+        showMessage('Kamera aktif. Arahkan ke QR voucher.', 'success');
+      } catch (error) {
+        showMessage('Kamera gagal dibuka: ' + error, 'error');
+        document.getElementById('startButton').disabled = false;
+      }
+    }
+
+    function onScanSuccess(token) {
+      if (processing) return;
+      processing = true;
+
+      showMessage('Memeriksa voucher...', '');
+
+      const pin = document.getElementById('cashierPin').value.trim();
+
+      const callbackName =
+        'voucherCallback_' + Date.now();
+
+      window[callbackName] = function(response) {
+        delete window[callbackName];
+
+        const oldScript = document.getElementById('apiRequest');
+        if (oldScript) oldScript.remove();
+
+        if (response && response.ok) {
+          document.getElementById('amount').textContent =
+            'Rp' + Number(response.amount).toLocaleString('id-ID');
+
+          document.getElementById('voucherCode').textContent =
+            'Kode: ' + response.code;
+
+          document.getElementById('redeemedAt').textContent =
+            'Waktu: ' + new Date(response.redeemedAt).toLocaleString('id-ID');
+
+          document.getElementById('result').style.display = 'block';
+          showMessage('Voucher berhasil digunakan!', 'success');
+
+          if (scanner) scanner.stop().catch(() => {});
+          scanner = null;
+          document.getElementById('startButton').disabled = false;
+        } else {
+          showMessage(
+            response ? response.message : 'Respons server tidak valid.',
+            'error'
+          );
+
+          processing = false;
+          if (scanner) scanner.resume();
+        }
+      };
+
+      const script = document.createElement('script');
+      script.id = 'apiRequest';
+
+      script.onerror = function() {
+        delete window[callbackName];
+        script.remove();
+        processing = false;
+        showMessage('Tidak dapat menghubungi server voucher.', 'error');
+        if (scanner) scanner.resume();
+      };
+
+      script.src = WEB_APP_URL +
+        '?api=redeem' +
+        '&token=' + encodeURIComponent(token) +
+        '&cashierPin=' + encodeURIComponent(pin) +
+        '&callback=' + encodeURIComponent(callbackName);
+
+      document.body.appendChild(script);
+    }
+  </script>
+</body>
+</html>
